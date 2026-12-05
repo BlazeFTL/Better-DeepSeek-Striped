@@ -987,14 +987,12 @@ class MainActivity : ComponentActivity() {
     // ── BDS script injection ─────────────────────────────────────────────
 
     /**
-     * Read the BDS bundle (content.css/js, injected.js) from assets/bds and inject them into the
-     * page after every navigation. Order matters:
-     * 1. injected.js (MAIN-world equivalent — patches fetch/XHR)
-     * 2. content.css (UI styles)
-     * 3. content.js (mounts Svelte UI, scans DOM)
+     * Read the BDS bundle (content.css/js) from assets/bds and inject it into the page after
+     * every navigation. Order matters:
+     * 1. content.css (UI styles)
+     * 2. content.js (mounts the attach menu)
      */
     private fun injectBdsScripts(view: WebView) {
-        val injected = readAsset("bds/injected.js") ?: return
         val css = readAsset("bds/content.css") ?: ""
         val content = readAsset("bds/content.js") ?: return
 
@@ -1012,7 +1010,6 @@ class MainActivity : ComponentActivity() {
             })();
         """.trimIndent()
 
-        view.evaluateJavascript(injected, null)
         view.evaluateJavascript(bootstrap, null)
         // content.js installs Android platform helpers, mounts the UI, and calls
         // startThemeWatcher(), which persists pageIsDark via chrome.storage and fires
