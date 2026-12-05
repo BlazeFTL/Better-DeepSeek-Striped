@@ -10,18 +10,6 @@
 import { normalizeConfig, normalizeDeepResearch } from "./config.js";
 import { patchFetch } from "./fetch-patch.js";
 import { patchXmlHttpRequest } from "./xhr-patch.js";
-import {
-  buildDeepSeekApiHeaders,
-  captureClientHeader,
-  normalizeBearerToken,
-} from "./client-headers.js";
-import { createNativeXhrRequester } from "./native-xhr.js";
-import {
-  installInputTracker,
-  patchSendBeacon,
-  patchTelemetryStringify,
-} from "./telemetry-sync.js";
-
 (function () {
   "use strict";
 
@@ -44,7 +32,6 @@ import {
 
   const SESSION_FETCH_URL = "/api/v0/chat_session/fetch_page";
   const HISTORY_MSGS_URL = "/api/v0/chat/history_messages";
-  const TTS_TICKET_URL = "/api/v0/auth/ticket";
 
   const CHAT_COMPLETION_PATH = "/api/v0/chat/completion";
 
@@ -133,47 +120,6 @@ import {
     }
   }
 
-  function findAuthTokenInStorage() {
-    try {
-      // 1. Check localStorage keys
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (!key) continue;
-        if (/token|auth|session/i.test(key)) {
-          const val = localStorage.getItem(key);
-          if (!val) continue;
-          if (val.trim().startsWith("{")) {
-            try {
-              const parsed = JSON.parse(val);
-              const rawToken =
-                parsed.token ||
-                parsed.accessToken ||
-                parsed.access_token ||
-                parsed.user_token ||
-                parsed.user?.token ||
-                (key === "userToken" ? parsed.value : null);
-              const normalized = normalizeBearerToken(rawToken);
-              if (normalized) return normalized;
-            } catch {}
-          } else if (typeof val === "string" && val.length > 20) {
-            const normalized = normalizeBearerToken(val);
-            if (normalized) return normalized;
-          }
-        }
-      }
-
-      // 2. Check cookies
-      const cookieToken = document.cookie
-        .split("; ")
-        .find(row => row.startsWith("user_token=") || row.startsWith("token="))
-        ?.split("=")[1];
-      if (cookieToken) return decodeURIComponent(cookieToken);
-    } catch (e) {
-      console.warn("[BDS] Failed to search auth token in storage:", e);
-    }
-    return null;
-  }
-
   const state = {
     config: {
       systemPrompt: "",
@@ -204,21 +150,6 @@ import {
      * @type {string|null}
      */
     pendingConfigSync: null,
-    /** @type {string|null} Bearer token captured from API requests (raw, without "Bearer ") */
-    authToken: findAuthTokenInStorage(),
-    /** @type {Record<string, string>} Client/device headers mirrored from DeepSeek's own requests */
-    clientHeaders: {},
-    /** @type {function(string, unknown): void} */
-    captureClientHeader: function(name, value) {
-      captureClientHeader(name, value, this.clientHeaders);
-    },
-    /** @type {function(string): void} Store the raw Authorization token */
-    setAuthToken: function(token) {
-      const normalized = normalizeBearerToken(token);
-      if (normalized && normalized !== this.authToken) {
-        this.authToken = normalized;
-      }
-    },
   };
 
   // ── Guard against double-injection ──
@@ -347,96 +278,10 @@ import {
     hydrateInjectionStore(detail);
   });
 
-  // ── Capture unpatched XHR transport before patching network APIs ──
-  const sendNativeXhrJson = createNativeXhrRequester();
-
-  // ── Listen for on-demand history messages request ──
-  window.addEventListener("bds:request-history-msgs", async (event) => {
-    let detail = event && event.detail ? event.detail : {};
-    if (typeof detail === "string") {
-      try { detail = JSON.parse(detail); } catch { return; }
-    }
-    const sessionId = detail?.sessionId;
-    if (!sessionId) return;
-
-    const url = `${HISTORY_MSGS_URL}?chat_session_id=${encodeURIComponent(sessionId)}`;
-    const headers = buildDeepSeekApiHeaders({
-      authToken: state.authToken,
-      capturedHeaders: state.clientHeaders,
-      includeContentType: false,
-    });
-
-    try {
-      const response = await sendNativeXhrJson({ method: "GET", url, headers });
-      if (!response.ok || !response.data) {
-        console.warn("[BDS] history_msgs request failed:", response.status);
-        window.dispatchEvent(new CustomEvent("bds:history-msgs-error", {
-          detail: JSON.stringify({ sessionId, error: `http ${response.status}` }),
-        }));
-        return;
-      }
-      const data = response.data;
-      data.__bdsExplicit = true;
-      window.dispatchEvent(new CustomEvent("bds:history-msgs", { detail: JSON.stringify(data) }));
-    } catch (e) {
-      console.warn("[BDS] history_msgs request error:", e);
-      window.dispatchEvent(new CustomEvent("bds:history-msgs-error", {
-        detail: JSON.stringify({ sessionId, error: String((e && e.message) || e) }),
-      }));
-    }
-  });
-
-  // ── Listen for on-demand TTS ticket requests ──
-  // DeepSeek's native voice stream is authorized by a short-lived ticket
-  // (`POST /api/v0/auth/ticket {scope:"tts"}`). The request carries the same
-  // Bearer token the app itself sends, and that token only exists in the MAIN
-  // world — so the request happens here and the ticket is handed back as an event.
-  window.addEventListener("bds:request-tts-ticket", async (event) => {
-    let detail = event && event.detail ? event.detail : {};
-    if (typeof detail === "string") {
-      try { detail = JSON.parse(detail); } catch { return; }
-    }
-    const id = detail?.id;
-    if (!id) return;
-
-    const headers = buildDeepSeekApiHeaders({
-      authToken: state.authToken,
-      capturedHeaders: state.clientHeaders,
-      includeContentType: true,
-    });
-
-    let result = { ok: false, error: "request failed" };
-    try {
-      const response = await sendNativeXhrJson({
-        method: "POST",
-        url: TTS_TICKET_URL,
-        headers,
-        body: JSON.stringify({ scope: "tts" }),
-      });
-      if (!response.ok) {
-        result = { ok: false, error: `http ${response.status}` };
-      } else {
-        const ticket = response.data?.data?.biz_data?.ticket;
-        result = ticket
-          ? { ok: true, ticket }
-          : { ok: false, error: "no ticket in response" };
-      }
-    } catch (e) {
-      result = { ok: false, error: String((e && e.message) || e) };
-    }
-
-    window.dispatchEvent(new CustomEvent("bds:tts-ticket", {
-      detail: JSON.stringify({ id, ...result }),
-    }));
-  });
-
   // ── Request initial config ──
   requestConfigFromContentScript();
 
   // ── Patch network APIs ──
-  installInputTracker(state);
-  patchTelemetryStringify(state);
-  patchSendBeacon(state);
   patchFetch(state, isChatCompletionUrl, markCompletionRequestStart, markCompletionRequestEnd);
   patchXmlHttpRequest(state, isChatCompletionUrl, markCompletionRequestStart, markCompletionRequestEnd);
 

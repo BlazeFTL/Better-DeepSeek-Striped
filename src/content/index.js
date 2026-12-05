@@ -51,42 +51,16 @@ if (!window[CONTENT_BOOTSTRAP_KEY]) {
   });
 }
 
-/**
- * Pull remote config on the Android build.
- *
- * Chrome/Firefox get it from the background service worker, which the Android
- * target does not build (see `build.js`), so without this the app would run on
- * the built-in defaults forever and remote-config changes — including the
- * `targets.android` composer-button set — would never arrive. Fire-and-forget:
- * the first paint uses whatever was stored last session, and the mounted UI
- * re-evaluates on `bds:remote-config-updated`.
- */
-async function refreshRemoteConfigOnAndroid() {
-  if (process.env.BDS_TARGET !== "android") return;
-  if (!chrome?.runtime?.sendMessage || !chrome?.storage?.local) return;
-
-  const configured = Number(remoteConfig.getConfig("remoteConfig.fetchIntervalMs"));
-  const intervalMs = configured > 0 ? configured : DEFAULT_FETCH_INTERVAL_MS;
-
-  const { fetched, config, reason } = await refreshRemoteConfigIfDue({
-    storage: chrome.storage.local,
-    sendMessage: (message) => chrome.runtime.sendMessage(message),
-    intervalMs,
-  });
-  if (fetched && config) {
-    remoteConfig.syncFromStorage(config);
-    state.remoteConfig = remoteConfig.raw;
-  } else if (reason && reason !== "fresh") {
-    console.warn("[BDS] Android remote-config refresh skipped:", reason);
-  }
-}
-
 async function init() {
   await waitForBody();
+  // Persistent memory is removed: drop anything stored by earlier versions.
+  try {
+    await chrome.storage.local.remove([
+      STORAGE_KEYS.memories,
+      STORAGE_KEYS.pendingMemoryImport,
+    ]);
+  } catch {}
   await loadStateFromStorage();
-  refreshRemoteConfigOnAndroid().catch((error) => {
-    console.warn("[BDS] Android remote-config refresh failed:", error);
-  });
 
   if (typeof localStorage !== "undefined" && localStorage.getItem("bds:devlog")) {
     setDevLogging(true);
@@ -117,7 +91,6 @@ async function init() {
   initSidebarSearch();
   scheduleScan();
   checkPendingExport();
-  checkPendingMemoryImport();
   checkPendingContextPrompt();
   pushConfigToPage();
   import("./bridge.js").then(async (m) => {
@@ -290,55 +263,6 @@ async function init() {
       }
     }
   });
-}
-
-/**
- * Check for a pending memory import and dispatch it as a user message.
- */
-async function checkPendingMemoryImport() {
-  try {
-    const result = await chrome.storage.local.get(STORAGE_KEYS.pendingMemoryImport);
-    const pending = result[STORAGE_KEYS.pendingMemoryImport];
-    if (!pending) return;
-
-    // Clear the pending import immediately to prevent re-trigger
-    await chrome.storage.local.remove(STORAGE_KEYS.pendingMemoryImport);
-
-    // Wait for the chat UI to be fully rendered
-    await waitForChatReady();
-
-    // Find the textarea input
-    const inputSelectors = remoteConfig.getConfig("selectors.chatInput.textarea");
-    const textarea = findVisibleElement(inputSelectors);
-    if (!textarea) return;
-
-    // Set value via the native input setter so React/Svelte frameworks detect it
-    const nativeInput = textarea.querySelector("textarea") || textarea;
-    const nativeTag = nativeInput.tagName === "TEXTAREA";
-
-    if (nativeTag) {
-      nativeInput.value = pending;
-      nativeInput.dispatchEvent(new Event("input", { bubbles: true }));
-      nativeInput.dispatchEvent(new Event("change", { bubbles: true }));
-    } else if (nativeInput.isContentEditable) {
-      nativeInput.textContent = pending;
-      nativeInput.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    }
-
-    // Find and click the send button
-    const sendBtnSelectors = remoteConfig.getConfig("selectors.sendButton.selectors");
-    const sendSvgPaths = remoteConfig.getConfig("selectors.sendButton.svgPaths");
-    const disabledClass = remoteConfig.getConfig("selectors.sendButton.disabledClass");
-
-    const sendBtn = findSendButton(sendBtnSelectors, sendSvgPaths, disabledClass);
-    if (sendBtn) {
-      setTimeout(() => {
-        sendBtn.click();
-      }, 300);
-    }
-  } catch (e) {
-    console.warn("[BDS] Pending memory import failed:", e);
-  }
 }
 
 function findVisibleElement(selectors) {

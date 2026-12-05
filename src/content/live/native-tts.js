@@ -59,12 +59,8 @@ let activePlayback = null;
  * `AudioDecoder.isConfigSupported({codec:"opus"})` → supported in Chromium.
  */
 export function isNativeVoiceSupported() {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.AudioDecoder === "function" &&
-    typeof window.AudioContext === "function" &&
-    typeof window.WebSocket === "function"
-  );
+  // Removed: the voice ticket request needed a replayed auth token.
+  return false;
 }
 
 /**

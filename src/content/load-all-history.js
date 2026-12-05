@@ -117,6 +117,9 @@ function waitForHistoryData(sessionId) {
  * Callers can pass these to `collectMessagesFromApi()` in exporter.js.
  */
 export async function loadAllHistory() {
+  // Removed: the page-world history request needed a replayed auth token.
+  return null;
+  // eslint-disable-next-line no-unreachable
   const sessionId = getSessionId();
   if (!sessionId) {
     devLog("Voice", "history: no session id in the URL — nothing requested");

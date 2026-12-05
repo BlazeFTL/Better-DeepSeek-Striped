@@ -145,7 +145,7 @@ export async function loadStateFromStorage() {
 
   state.skills = normalizeSkills(values[STORAGE_KEYS.skills]);
   state.cssSnippets = normalizeCssSnippets(values[STORAGE_KEYS.cssSnippets]);
-  state.memories = normalizeMemories(values[STORAGE_KEYS.memories]);
+  state.memories = {};
   state.characters = normalizeCharacters(values[STORAGE_KEYS.characters]);
   state.projects = normalizeProjects(values[STORAGE_KEYS.projects]);
   state.projectFiles = normalizeProjectFiles(values[STORAGE_KEYS.projectFiles]);
@@ -583,16 +583,6 @@ export function bindStorageChangeListener() {
       }
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent("bds:skillsChanged"));
-      }
-      pageConfigChanged = true;
-    }
-
-    if (changes[STORAGE_KEYS.memories]) {
-      state.memories = normalizeMemories(
-        changes[STORAGE_KEYS.memories].newValue
-      );
-      if (state.ui) {
-        state.ui.refreshMemories();
       }
       pageConfigChanged = true;
     }

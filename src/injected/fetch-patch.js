@@ -1,5 +1,4 @@
 import { mutatePayload } from "./payload-mutator.js";
-import { captureMetadataFromHeaders } from "./client-headers.js";
 import {
   emitAssistantMessageId,
   findMessageId,
@@ -25,9 +24,6 @@ export function patchFetch(state, isChatCompletionUrl, markStart, markEnd) {
       let url = "";
       try {
         url = extractUrl(input);
-        if (url.includes("/api/")) {
-          captureRequestMetadata(input, init, state);
-        }
       } catch (error) {
         console.warn("[BetterDeepSeek] Request patch failed:", error);
         return Reflect.apply(target, boundThis, argArray);
@@ -352,18 +348,4 @@ async function extractBodyText(input, init) {
   }
 
   return "";
-}
-
-/**
- * Extract and store Authorization and DeepSeek client/device headers from a fetch request.
- */
-function captureRequestMetadata(input, init, state) {
-  try {
-    if (input instanceof Request) {
-      captureMetadataFromHeaders(input.headers, state);
-    }
-    if (init && init.headers) {
-      captureMetadataFromHeaders(init.headers, state);
-    }
-  } catch (e) { /* ignore */ }
 }

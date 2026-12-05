@@ -2,7 +2,6 @@
   import SettingsPanel from "./SettingsPanel.svelte";
   import CharacterList from "./CharacterList.svelte";
   import SkillList from "./SkillList.svelte";
-  import MemoryList from "./MemoryList.svelte";
   import ProjectsManager from "./ProjectsManager.svelte";
   import ProjectsCard from "./ProjectsCard.svelte";
   import SavedItems from "./SavedItems.svelte";
@@ -162,10 +161,6 @@
       <hr />
 
       <CharacterList bind:this={charactersRef} />
-
-      <hr />
-
-      <MemoryList bind:this={memoryRef} />
 
       <hr />
 

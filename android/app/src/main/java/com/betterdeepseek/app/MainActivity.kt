@@ -38,9 +38,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.UserAgentMetadata
-import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
-import androidx.webkit.WebViewFeature
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 
@@ -407,8 +405,7 @@ class MainActivity : ComponentActivity() {
         // DeepSeek's persisted theme drives colours; system dark mode is only the first-launch
         // fallback (before any reportTheme call has been persisted to prefs).
         val isPageDark = bridge.getLastKnownIsDark(default = isSystemDark)
-        derivedUserAgent =
-                deriveWebViewUserAgent(WebSettings.getDefaultUserAgent(this@MainActivity))
+        derivedUserAgent = WebSettings.getDefaultUserAgent(this@MainActivity)
 
         webView =
                 WebView(this).apply {
@@ -512,28 +509,12 @@ class MainActivity : ComponentActivity() {
             javaScriptCanOpenWindowsAutomatically = true
         }
         configureWebViewCookiePolicy(webView)
-        configureWebViewFingerprint(webView, derivedUa)
     }
 
     private fun configureWebViewCookiePolicy(webView: WebView) {
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(webView, true)
         cookieManager.flush()
-    }
-
-    private fun configureWebViewFingerprint(webView: WebView, derivedUa: String) {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(
-                    webView.settings,
-                    emptySet<String>(),
-            )
-        }
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
-            WebSettingsCompat.setUserAgentMetadata(
-                    webView.settings,
-                    buildUserAgentMetadata(derivedUa),
-            )
-        }
     }
 
     private fun applySystemLocaleCookie() {

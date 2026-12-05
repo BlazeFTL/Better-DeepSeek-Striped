@@ -325,7 +325,6 @@
     { key: "customSystemPrompts", label: t('drawer.sectionPrompts') },
     { key: "skills", label: t('drawer.sectionSkills') },
     { key: "characters", label: t('drawer.sectionCharacters') },
-    { key: "memories", label: t('drawer.sectionMemories') },
     { key: "mcpServers", label: t('drawer.sectionMcpServers') },
     { key: "cssSnippets", label: t('drawer.sectionCssSnippets') },
     { key: "projects", label: t('drawer.sectionProjects') },
@@ -2251,14 +2250,6 @@
           <span class="bds-toggle-label">{t('settings.disableSystemPrompt')}</span>
           <label class="bds-switch">
             <input id="bds-disable-prompt" type="checkbox" bind:checked={disableSystemPrompt} />
-            <span class="bds-switch-track"></span>
-          </label>
-        </div>
-
-        <div class="bds-toggle-row">
-          <span class="bds-toggle-label">{t('settings.disableMemory')}</span>
-          <label class="bds-switch">
-            <input id="bds-disable-memory" type="checkbox" bind:checked={disableMemory} />
             <span class="bds-switch-track"></span>
           </label>
         </div>

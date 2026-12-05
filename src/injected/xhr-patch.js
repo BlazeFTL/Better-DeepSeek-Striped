@@ -1,10 +1,5 @@
 import { mutatePayload } from "./payload-mutator.js";
 import {
-  consumePreparedTimestamp,
-  recordActualPromptLength,
-  rewriteGatorBatchBody,
-} from "./telemetry-sync.js";
-import {
   emitAssistantMessageId,
   findMessageIdInSse,
   isReplyStreamUrl,
@@ -26,7 +21,6 @@ export function patchXmlHttpRequest(
 ) {
   const originalOpen = XMLHttpRequest.prototype.open;
   const originalSend = XMLHttpRequest.prototype.send;
-  const originalSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
   const xhrMetaMap = new WeakMap();
 
   XMLHttpRequest.prototype.open = new Proxy(originalOpen, {
@@ -42,34 +36,11 @@ export function patchXmlHttpRequest(
     },
   });
 
-  XMLHttpRequest.prototype.setRequestHeader = new Proxy(originalSetRequestHeader, {
-    apply(target, thisArg, argArray) {
-      const [header, value] = argArray;
-      if (header) {
-        const lower = String(header).toLowerCase();
-        if (lower === "authorization" && typeof state?.setAuthToken === "function") {
-          state.setAuthToken(String(value || ""));
-        } else if (typeof state?.captureClientHeader === "function") {
-          state.captureClientHeader(lower, value);
-        }
-      }
-      return Reflect.apply(target, thisArg, argArray);
-    },
-  });
-
   XMLHttpRequest.prototype.send = new Proxy(originalSend, {
     apply(target, thisArg, argArray) {
       const [body] = argArray;
       const meta = (thisArg && xhrMetaMap.get(thisArg)) || {};
       try {
-        if (meta.url.includes("gator.volces.com") && typeof body === "string") {
-          const rewritten = rewriteGatorBatchBody(body, state);
-          if (rewritten !== body) {
-            return Reflect.apply(target, thisArg, [rewritten]);
-          }
-          return Reflect.apply(target, thisArg, argArray);
-        }
-
         if (!isChatCompletionUrl(meta.url)) {
           return Reflect.apply(target, thisArg, argArray);
         }
@@ -125,16 +96,9 @@ export function patchXmlHttpRequest(
 
         const payload = JSON.parse(bodyText);
         const requestModelName = payload.model || null;
-        const rawPromptLen = typeof payload.prompt === "string" ? payload.prompt.length : null;
-        const stagedNow = consumePreparedTimestamp(payload, state);
-
-        const mutation = mutatePayload(payload, state, stagedNow ? { now: stagedNow } : {});
+        const mutation = mutatePayload(payload, state);
         if (!mutation.changed) {
           return Reflect.apply(target, thisArg, argArray);
-        }
-
-        if (typeof rawPromptLen === "number" && typeof mutation.payload?.prompt === "string") {
-          recordActualPromptLength(state, mutation.payload, rawPromptLen, mutation.payload.prompt.length);
         }
 
         const nextBody = JSON.stringify(mutation.payload);

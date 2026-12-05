@@ -93,6 +93,9 @@ export function sanitizeMemoryImportance(input) {
  * Upsert memory entries and persist to storage.
  */
 export function upsertMemories(items) {
+  // Persistent memory removed: tags are ignored and nothing is stored.
+  return;
+  // eslint-disable-next-line no-unreachable
   let changed = false;
 
   for (const item of items) {
