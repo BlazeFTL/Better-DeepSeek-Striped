@@ -1,0 +1,188 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "extension/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/FUNDING.yml"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Bump version and publish release"
+        type: boolean
+        default: false
+      version_override:
+        description: "Exact version for release, e.g. 1.0.0 (blank = auto bump)"
+        type: string
+        default: ""
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  DO_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.release == true }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle*
+            android/**/gradle-wrapper.properties
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-34 build-tools;34.0.0
+
+      - name: Check signing secrets
+        id: sign
+        env:
+          BDS_KEYSTORE: ${{ secrets.BDS_KEYSTORE }}
+        run: |
+          if [ -n "$BDS_KEYSTORE" ]; then
+            echo "$BDS_KEYSTORE" | base64 --decode > android/ci-release.jks
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            if [ "$DO_RELEASE" = "true" ]; then
+              echo "::error::Release needs the BDS_KEYSTORE, BDS_KEYSTORE_PASSWORD, BDS_KEY_ALIAS and BDS_KEY_PASSWORD secrets. A debug-signed APK changes signature on every run, so users could not update over it."
+              exit 1
+            fi
+            echo "::warning::BDS_KEYSTORE secret missing. Building a debug-signed APK. Its signature differs on every run."
+          fi
+
+      - name: Bump version
+        id: ver
+        env:
+          OVERRIDE: ${{ inputs.version_override }}
+        run: |
+          if [ "$DO_RELEASE" = "true" ]; then
+            VERSION=$(node scripts/bump-version.js "$OVERRIDE")
+            if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+              echo "::error::Tag v$VERSION already exists. Pass a different version_override."
+              exit 1
+            fi
+          else
+            VERSION=$(node -p "require('./package.json').version")
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle for Android
+        run: npm run build:android
+
+      - name: Write local.properties
+        run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
+
+      - name: Ensure Gradle wrapper
+        working-directory: android
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+            mkdir -p gradle/wrapper
+            curl -sSL "https://github.com/gradle/gradle/raw/v8.7.0/gradle/wrapper/gradle-wrapper.jar" \
+              -o gradle/wrapper/gradle-wrapper.jar
+            {
+              echo "distributionBase=GRADLE_USER_HOME"
+              echo "distributionPath=wrapper/dists"
+              echo "distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-bin.zip"
+              echo "networkTimeout=10000"
+              echo "validateDistributionUrl=true"
+              echo "zipStoreBase=GRADLE_USER_HOME"
+              echo "zipStorePath=wrapper/dists"
+            } > gradle/wrapper/gradle-wrapper.properties
+          fi
+          chmod +x ./gradlew
+
+      - name: Build APK
+        working-directory: android
+        env:
+          SIGNED: ${{ steps.sign.outputs.signed }}
+          BDS_KEYSTORE_PASSWORD: ${{ secrets.BDS_KEYSTORE_PASSWORD }}
+          BDS_KEY_ALIAS: ${{ secrets.BDS_KEY_ALIAS }}
+          BDS_KEY_PASSWORD: ${{ secrets.BDS_KEY_PASSWORD }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            ./gradlew --no-daemon assembleRelease -PBdsBuildId=${{ github.run_number }}
+          else
+            ./gradlew --no-daemon assembleDebug -PBdsBuildId=${{ github.run_number }}
+          fi
+
+      - name: Verify and name APK
+        id: apk
+        env:
+          SIGNED: ${{ steps.sign.outputs.signed }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            SRC=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$SRC"
+            OUT="BetterDeepSeek-v${VERSION}.apk"
+          else
+            SRC=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            OUT="BetterDeepSeek-v${VERSION}-debug-build${{ github.run_number }}.apk"
+          fi
+          [ -n "$SRC" ] || { echo "::error::No APK produced"; exit 1; }
+          cp "$SRC" "$OUT"
+          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+          {
+            echo "### APK built"
+            echo "- Version: \`$VERSION\`"
+            echo "- Signed with release key: \`$SIGNED\`"
+            echo "- File: \`$OUT\` ($(du -h "$OUT" | cut -f1))"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.path }}
+          path: ${{ steps.apk.outputs.path }}
+          retention-days: 30
+
+      - name: Commit version bump and tag
+        if: env.DO_RELEASE == 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json package-lock.json static/manifest.json android/app/build.gradle.kts
+          git commit -m "chore(release): v${VERSION} [skip ci]"
+          git tag "v${VERSION}"
+          git push --atomic origin "HEAD:${GITHUB_REF_NAME}" "v${VERSION}"
+
+      - name: Create GitHub release
+        if: env.DO_RELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          APK: ${{ steps.apk.outputs.path }}
+        run: |
+          gh release create "v${VERSION}" "$APK" \
+            --title "v${VERSION}" \
+            --generate-notes \
+            --verify-tag
